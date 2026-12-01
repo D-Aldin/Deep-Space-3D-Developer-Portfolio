@@ -10,7 +10,9 @@
     "commit:msg": "node ./scripts/commit-msg.js"
   },
   "devDependencies": {
+    "@types/dat.gui": "^0.7.13",
     "@types/three": "^0.187.0",
+    "dat.gui": "^0.7.9",
     "typescript": "~7.0.2",
     "vite": "^8.3.6"
   },
