@@ -5,19 +5,21 @@ import { GUI } from "dat.gui";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { log } from "three/tsl";
 
 const CONFIG = {
-  // Camera
   camX: 2,
   camY: 2,
   camZ: 0,
 
-  // Bloom
-  bloomStrength: 0.7,
+  bloomStrength: 0.9,
   bloomRadius: 0.4,
-  bloomThreshold: 0.5,
+  bloomThreshold: 0.2,
+};
 
-  // Look
+const clock = new THREE.Clock();
+const uniforms = {
+  uTime: { value: 0 },
 };
 
 const colorPalette = [new THREE.Color("#ffffff"), new THREE.Color("#dce9ff"), new THREE.Color("#94b8ff"), new THREE.Color("#ffe3a3"), new THREE.Color("#ffb38a")];
@@ -56,10 +58,33 @@ cameraFolder.add(camera.position, "z", -20, 20).name("Camera Z Position");
 
 let galaxy: THREE.Group | null = null;
 
+function createStarTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+
+  const ctx = canvas.getContext("2d")!;
+  const glow = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+
+  glow.addColorStop(0.0, "rgba(255, 255, 255, 1)");
+  glow.addColorStop(0.18, "rgba(255, 255, 255, 1)");
+  glow.addColorStop(0.4, "rgba(255, 255, 255, 0.45)");
+  glow.addColorStop(0.7, "rgba(255, 255, 255, 0.10)");
+  glow.addColorStop(1.0, "rgba(255, 255, 255, 0)");
+
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 64, 64);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 async function loadGalaxy() {
   const gltf = await loader.loadAsync("/models/milky.glb");
   galaxy = gltf.scene;
   galaxy.updateMatrixWorld(true);
+  const starTexture = createStarTexture();
 
   const galaxyFolder = gui.addFolder("Galaxy Controls");
 
@@ -113,6 +138,7 @@ async function loadGalaxy() {
       }
       object.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
       object.geometry.setAttribute("starSize", new THREE.BufferAttribute(sizes, 1));
+      object.geometry.setAttribute("aRand", new THREE.BufferAttribute(rands, 1));
 
       const materials = Array.isArray(object.material) ? object.material : [object.material];
 
@@ -120,16 +146,32 @@ async function loadGalaxy() {
         if (!(material instanceof THREE.PointsMaterial)) continue;
         material.vertexColors = true;
         material.transparent = true;
-        material.opacity = 0.1;
+        material.opacity = 0.5;
         material.blending = THREE.AdditiveBlending;
         material.depthWrite = false;
         material.sizeAttenuation = false;
+        material.map = starTexture;
+        material.transparent = true;
 
         material.onBeforeCompile = (shader) => {
+          shader.uniforms.uTime = uniforms.uTime;
           shader.vertexShader =
             `
-            attribute float starSize;
-          ` + shader.vertexShader.replace(`gl_PointSize = size;`, `gl_PointSize = size * starSize;`);
+    uniform float uTime;
+    attribute float starSize;
+    attribute float aRand;
+  ` +
+            shader.vertexShader.replace(
+              `gl_PointSize = size;`,
+              `
+    // Creates a pulsing wave that goes up and down over time.
+    // aRand offsets the wave so the stars don't all blink at the exact same time.
+    float shimmer = sin(uTime * 2.0 + aRand * 10.0) * 0.5 + 1.0;
+
+    // Multiply the final size by the shimmer wave
+    gl_PointSize = size * starSize * shimmer;
+    `,
+            );
         };
       }
     }
@@ -138,6 +180,10 @@ async function loadGalaxy() {
 
 renderer.setAnimationLoop(() => {
   camera.lookAt(0, 0, 0);
+  uniforms.uTime.value = clock.getElapsedTime();
+  if (galaxy) {
+    galaxy.rotation.y += 0.001;
+  }
   composer.render();
 });
 
